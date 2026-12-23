@@ -314,7 +314,7 @@ mkdir -p /usr/share/applications
 cat > "$MENU_FILE" <<EOF
 [Desktop Entry]
 Type=Application
-Name=东芝网络扫描
+Name=网络扫描小工具 v2.0
 Comment=东芝 e-STUDIO 2010AC 进纸器扫描到 PDF
 Exec=${BIN_GUI}
 Icon=scanner

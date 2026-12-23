@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""东芝 e-STUDIO 2010AC 网络扫描 —— 极简图形界面 (v2.0)
+"""网络扫描小工具 v2.0 —— 极简图形界面
 
 - 两个按钮：单面扫描（scan 1）、双面扫描（scan 2）
-- 一个勾选框：删除末页（仅双面扫描生效，传给 scan.sh 的 -s；不做任何自动检测）
+- 一个勾选框：删除末页（仅双面扫描，传给 scan.sh 的 -s；不做任何自动检测）
 - 保存位置硬性锁定：桌面/PDF网络扫描（由 scan.sh 决定，界面不提供修改）
 - 日志框实时显示扫描脚本输出
 
@@ -19,13 +19,53 @@ import time
 
 try:
     import tkinter as tk
-    from tkinter import ttk, scrolledtext, messagebox
+    import tkinter.font as tkfont
+    from tkinter import scrolledtext, messagebox
 except ImportError:
     sys.stderr.write("缺少 Tkinter，请先运行安装脚本或安装 python3-tk。\n")
     sys.exit(1)
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 SCAN_SH = os.path.join(HERE, "scan.sh")
+BG = "#f0f0f0"
+
+
+class CheckBox(tk.Frame):
+    """自绘勾选框：未选中为空心方框，选中显示对勾（不依赖额外软件包）。"""
+
+    def __init__(self, parent, text, font, bg=BG):
+        tk.Frame.__init__(self, parent, bg=bg)
+        self.var = tk.BooleanVar(value=False)
+        self._enabled = True
+        self.canvas = tk.Canvas(self, width=32, height=32, bg=bg, highlightthickness=0, cursor="hand2")
+        self.canvas.pack(side=tk.LEFT, padx=8)
+        self.label = tk.Label(self, text=text, font=font, bg=bg, cursor="hand2")
+        self.label.pack(side=tk.LEFT)
+        self.canvas.bind("<Button-1>", self._toggle)
+        self.label.bind("<Button-1>", self._toggle)
+        self._draw()
+
+    def _draw(self):
+        self.canvas.delete("all")
+        self.canvas.create_rectangle(4, 4, 28, 28, outline="#333333", width=2, fill="#ffffff")
+        if self.var.get():
+            self.canvas.create_line(9, 16, 14, 22, 24, 9, fill="#1a73e8", width=4,
+                                    capstyle=tk.ROUND, joinstyle=tk.ROUND)
+
+    def _toggle(self, _event=None):
+        if not self._enabled:
+            return
+        self.var.set(not self.var.get())
+        self._draw()
+
+    def get(self):
+        return bool(self.var.get())
+
+    def set_enabled(self, enabled):
+        self._enabled = bool(enabled)
+        cursor = "hand2" if enabled else "arrow"
+        self.canvas.configure(cursor=cursor)
+        self.label.configure(cursor=cursor, fg="#000000" if enabled else "#999999")
 
 
 class ScanApp(object):
@@ -36,42 +76,66 @@ class ScanApp(object):
         self.q = queue.Queue()
         self.last_saved = None
 
-        root.title("东芝网络扫描")
-        root.geometry("660x460")
-        root.minsize(560, 380)
+        root.title("网络扫描小工具 v2.0")
+        root.geometry("1120x780")
+        root.minsize(900, 640)
+        root.configure(bg=BG)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
 
-        top = ttk.Frame(root, padding=(12, 10, 12, 4))
-        top.pack(fill=tk.X)
-        ttk.Label(top, text="保存位置：桌面 / PDF网络扫描（自动按时间命名，只追加不覆盖）").pack(anchor=tk.W)
+        base_font = tkfont.nametofont("TkDefaultFont")
+        self.font_main = base_font.copy()
+        self.font_main.configure(size=15)
+        self.font_btn = base_font.copy()
+        self.font_btn.configure(size=19, weight="bold")
+        self.font_small = base_font.copy()
+        self.font_small.configure(size=11)
+        self.font_log = base_font.copy()
+        self.font_log.configure(size=10)
 
-        btns = ttk.Frame(root, padding=(12, 8, 12, 4))
-        btns.pack(fill=tk.X)
-        self.btn_simplex = ttk.Button(btns, text="单面扫描", command=lambda: self.start("1"))
-        self.btn_simplex.pack(side=tk.LEFT, ipadx=18, ipady=10, padx=(0, 10))
-        self.btn_duplex = ttk.Button(btns, text="双面扫描", command=lambda: self.start("2"))
-        self.btn_duplex.pack(side=tk.LEFT, ipadx=18, ipady=10, padx=(0, 16))
+        top = tk.Frame(root, bg=BG)
+        top.pack(fill=tk.X, padx=24, pady=16)
+        tk.Label(top, text="保存位置：桌面 / PDF网络扫描", font=self.font_main, bg=BG).pack(anchor=tk.W)
 
-        self.drop_var = tk.BooleanVar(value=False)
-        self.chk_drop = ttk.Checkbutton(btns, text="删除末页（仅双面扫描）", variable=self.drop_var)
-        self.chk_drop.pack(side=tk.LEFT)
+        btns = tk.Frame(root, bg=BG)
+        btns.pack(fill=tk.X, padx=24, pady=12)
+        self.btn_simplex = tk.Button(
+            btns, text="单面扫描", font=self.font_btn, command=lambda: self.start("1"),
+            padx=46, pady=16, cursor="hand2", relief=tk.RAISED, bd=2,
+            activebackground="#cfdff5", disabledforeground="#999999",
+        )
+        self.btn_simplex.pack(side=tk.LEFT, padx=12)
+        self.btn_duplex = tk.Button(
+            btns, text="双面扫描", font=self.font_btn, command=lambda: self.start("2"),
+            padx=46, pady=16, cursor="hand2", relief=tk.RAISED, bd=2,
+            activebackground="#cfdff5", disabledforeground="#999999",
+        )
+        self.btn_duplex.pack(side=tk.LEFT, padx=12)
 
-        hint = ttk.Frame(root, padding=(12, 0, 12, 4))
-        hint.pack(fill=tk.X)
-        ttk.Label(
-            hint,
-            text="进纸器会吃完所有纸：放几张就扫几张。删除末页仅在人工确认后勾选，脚本不会自动识别空白页。",
-            foreground="#555555",
-            wraplength=620,
-        ).pack(anchor=tk.W)
+        chk_area = tk.Frame(root, bg=BG)
+        chk_area.pack(fill=tk.X, padx=24, pady=8)
+        self.chk_drop = CheckBox(chk_area, text="删除末页（仅双面扫描）", font=self.font_main, bg=BG)
+        self.chk_drop.pack(anchor=tk.W)
+        tk.Label(
+            chk_area,
+            text="双面扫描中，若最后一张纸的反面为空白页，勾选此选项可以在生成的pdf中将末页自动删除。",
+            font=self.font_small,
+            fg="#555555",
+            bg=BG,
+            justify=tk.LEFT,
+            anchor=tk.W,
+            wraplength=1020,
+        ).pack(anchor=tk.W, padx=42, pady=4)
 
-        logf = ttk.Frame(root, padding=(12, 4, 12, 10))
-        logf.pack(fill=tk.BOTH, expand=True)
-        self.logbox = scrolledtext.ScrolledText(logf, state=tk.DISABLED, wrap=tk.WORD, height=16)
+        logf = tk.Frame(root, bg=BG)
+        logf.pack(fill=tk.BOTH, expand=True, padx=24, pady=8)
+        self.logbox = scrolledtext.ScrolledText(
+            logf, state=tk.DISABLED, wrap=tk.WORD, height=10, font=self.font_log
+        )
         self.logbox.pack(fill=tk.BOTH, expand=True)
 
         self.status = tk.StringVar(value="就绪")
-        ttk.Label(root, textvariable=self.status, padding=(12, 0, 12, 8)).pack(anchor=tk.W)
+        tk.Label(root, textvariable=self.status, font=self.font_small, bg=BG, anchor=tk.W,
+                 padx=24, pady=10).pack(fill=tk.X)
 
         self.log("就绪。请选择「单面扫描」或「双面扫描」。")
         if not os.path.isfile(SCAN_SH) or not os.access(SCAN_SH, os.X_OK):
@@ -89,7 +153,7 @@ class ScanApp(object):
         state = tk.DISABLED if busy else tk.NORMAL
         self.btn_simplex.configure(state=state)
         self.btn_duplex.configure(state=state)
-        self.chk_drop.configure(state=state)
+        self.chk_drop.set_enabled(not busy)
         self.status.set("正在扫描，请稍候…" if busy else "就绪")
 
     def start(self, mode):
@@ -99,7 +163,7 @@ class ScanApp(object):
             messagebox.showerror("无法扫描", "找不到可执行的扫描脚本：\n%s" % SCAN_SH)
             return
         args = [SCAN_SH, mode]
-        if mode == "2" and self.drop_var.get():
+        if mode == "2" and self.chk_drop.get():
             args.append("-s")
         self.running = True
         self.last_saved = None
