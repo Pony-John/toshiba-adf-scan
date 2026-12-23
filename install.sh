@@ -320,7 +320,7 @@ Exec=${BIN_GUI}
 Icon=scanner
 Terminal=false
 Categories=Office;Graphics;
-StartupNotify=true
+StartupNotify=false
 EOF
 chmod 644 "$MENU_FILE"
 
