@@ -1,84 +1,121 @@
 #!/bin/bash
 # =====================================================================
-# scan.sh — 东芝 e-STUDIO 2010AC 进纸器(ADF) 扫描 → PDF
+# scan.sh — 东芝 e-STUDIO 2010AC 进纸器(ADF) 扫描 → PDF   v2.0
 #
 # 设计原则：全部由人工显式控制。脚本不做任何空白页/墨迹识别，绝不自动删页。
+# 输出目录硬性锁定：桌面/PDF网络扫描（不支持修改，已有文件只追加不删除）
 #
 # 用法：
-#   scan 1                 单页：进纸器只吃最上面 1 张 → 单页 PDF
-#   scan 单面              多页单面：一摞连续进纸（扫描仪 ADF 单面模式）→ 多页 PDF
-#   scan 双面              多页双面：一摞双面进纸（扫描仪 ADF 双面模式）→ 多页 PDF
-#   （也接受英文：scan single | scan simplex | scan duplex）
-#   双面模式约定：奇数页=正面，偶数页=背面；背面会自动比正面多转 180° 摆正
+#   scan 1            单面扫描：进纸器整摞走纸（扫描仪 ADF 单面模式）→ 多页 PDF
+#   scan 2            双面扫描：进纸器整摞走纸（扫描仪 ADF Duplex 模式）→ 多页 PDF
+#   scan 2 -s         双面扫描，并删除 PDF 的最后一页（人工确认后使用，等同删末页）
+#   （也接受中文：scan 单面 / scan 双面）
 #
-# 可选项：
-#   -d, --dir DIR          本次输出到指定目录（默认见下面 OUT_DIR）
-#   -r, --dpi N            分辨率 100/150/200/300/600（默认 300）
-#   --gray                 灰度（默认彩色）
-#   --drop-last[=N]        丢弃扫描结果的最后 N 页（默认 N=1），再合成 PDF。
-#                          用途：双面文档电子页码为奇数时，末尾那张背面空白页——
-#                          你人工确认后加这个参数，等同"用 PDF 工具删末页"。
-#                          不接受自动判断，删不删完全由你决定。
-#   -h, --help             显示本帮助
-#
-# 可用环境变量覆盖默认值：
-#   SCAN_OUT_DIR  SCAN_DPI  SCAN_MODE  SCAN_JPEG_QUALITY
-#   SCAN_DEVICE   SCAN_W_MM  SCAN_H_MM
+# 说明：
+#   - 没有“单页”模式：进纸器总是把纸吃完，单页文件就是只放 1 张纸的整摞。
+#   - 单面纸误用双面扫描会得到“字、空、字、空”；双面文档奇数页时末尾多一张空白背页，
+#     人工确认后加 -s 删除最后一页。脚本不做任何内容检测、绝不自动删页。
+#   - 双面模式奇数页=正面，偶数页=背面；背面自动比正面多转 180° 摆正。
+#   - 临时可选项：-r N（100/150/200/300/600，默认 300）、--gray（灰度，默认彩色）
 # =====================================================================
 
-# ------------------------- 默认配置（按需修改这里） -------------------------
-OUT_DIR="${SCAN_OUT_DIR:-$HOME/扫描PDF}"          # 输出目录
+usage() {
+  cat <<'EOF'
+scan.sh — 东芝 e-STUDIO 2010AC 进纸器(ADF) 扫描 → PDF
+
+用法：
+  scan 1            单面扫描：进纸器整摞走纸（单面模式）→ 多页 PDF
+  scan 2            双面扫描：进纸器整摞走纸（双面模式）→ 多页 PDF
+  scan 2 -s         双面扫描，并删除 PDF 最后一页（人工确认后使用）
+
+说明：
+  - 没有单页/多页的软件模式：进纸器会吃完所有纸，放几张就扫几张。
+  - 脚本不做任何空白页/墨迹检测，绝不自动删页；-s 只按你的指令删最后 1 页。
+  - 单面纸误用双面扫描会得到“字、空、字、空”，请改用 scan 1 重扫。
+  - 双面文档电子页码为奇数时，末尾空白背页可在人工确认后用 scan 2 -s 删除。
+  - 输出目录固定为：桌面/PDF网络扫描（按时间命名，已有文件只追加不覆盖）。
+
+可选：
+  -r, --dpi N       分辨率 100/150/200/300/600（默认 300）
+  --gray            灰度扫描（默认彩色）
+  -h, --help        显示本帮助
+EOF
+}
+
+# ------------------------- 默认配置 -------------------------
 DPI="${SCAN_DPI:-300}"                            # 分辨率
 COLOR_MODE="${SCAN_MODE:-Color}"                  # Color 或 Gray
-DEVICE="${SCAN_DEVICE:-airscan:e0:TOSHIBA e-STUDIO2010AC}"
+JPEG_Q="${SCAN_JPEG_QUALITY:-88}"                 # PDF 内嵌 JPEG 质量
 SCAN_W_MM="${SCAN_W_MM:-297}"                     # ADF 进纸方向宽 297mm（A4 横放）
 SCAN_H_MM="${SCAN_H_MM:-210}"                     # ADF 进纸方向高 210mm
-JPEG_Q="${SCAN_JPEG_QUALITY:-88}"                 # PDF 内嵌 JPEG 质量
-ROT_FRONT="${SCAN_ROT_FRONT:--90}"                # 正面（及单面/单页）旋转角度：-90=逆时针90°
-ROT_BACK="${SCAN_ROT_BACK:-90}"                   # 双面模式背面：-90 基础上再转 180° 摆正（=顺时针90°）
-# ---------------------------------------------------------------------------
+ROT_FRONT="${SCAN_ROT_FRONT:--90}"                # 正面（及单面）旋转角度：-90=逆时针90°
+ROT_BACK="${SCAN_ROT_BACK:-90}"                   # 双面背面：-90 基础上再转 180° 摆正（=顺时针90°）
+DEVICE="${SCAN_DEVICE:-}"                         # 留空则自动识别 TOSHIBA e-STUDIO2010AC
+# -----------------------------------------------------------
 
-usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; }
+# ------------------- 输出目录：硬性锁定 -------------------
+# 位置固定为：桌面/PDF网络扫描。不提供任何参数/环境变量修改入口。
+_resolve_desktop() {
+  local d=""
+  if command -v xdg-user-dir >/dev/null 2>&1; then
+    d="$(xdg-user-dir DESKTOP 2>/dev/null)"
+  fi
+  if [ -z "$d" ] || [ "$d" = "$HOME" ] || [ "$d" = "/" ] || [ "${d#/}" = "$d" ] || [ ! -d "$d" ]; then
+    if [ -d "$HOME/桌面" ]; then
+      d="$HOME/桌面"
+    elif [ -d "$HOME/Desktop" ]; then
+      d="$HOME/Desktop"
+    elif [ -z "$d" ] || [ "$d" = "$HOME" ] || [ "$d" = "/" ] || [ "${d#/}" = "$d" ]; then
+      d="$HOME/桌面"
+    fi
+  fi
+  printf '%s\n' "$d"
+}
+DESKTOP_DIR="$(_resolve_desktop)"
+OUT_DIR="$DESKTOP_DIR/PDF网络扫描"
+# -----------------------------------------------------------
 
 shopt -s nullglob
 MODE=""; DROP_LAST=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    1|single|单页|--single)   MODE=single ;;
-    单面|simplex|s|--simplex) MODE=simplex ;;
-    双面|duplex|d|--duplex)   MODE=duplex ;;
-    -d|--dir)                 OUT_DIR="$2"; shift ;;
-    -r|--dpi)                 DPI="$2"; shift ;;
-    --gray)                   COLOR_MODE=Gray ;;
-    --color)                  COLOR_MODE=Color ;;
-    --drop-last)              DROP_LAST=1 ;;
-    --drop-last=*)            DROP_LAST="${1#*=}" ;;
-    去末页|--去末页)          DROP_LAST=1 ;;
-    去末页=*|--去末页=*)      DROP_LAST="${1#*=}" ;;
-    -h|--help)                usage; exit 0 ;;
+    1|单面|simplex|s)        MODE=simplex ;;
+    2|双面|duplex|d)         MODE=duplex ;;
+    -s|--drop-last|去末页)    DROP_LAST=1 ;;
+    --drop-last=*)           DROP_LAST="${1#*=}" ;;
+    -r|--dpi)                DPI="$2"; shift ;;
+    --gray)                  COLOR_MODE=Gray ;;
+    --color)                 COLOR_MODE=Color ;;
+    -h|--help)               usage; exit 0 ;;
     *) echo "未知参数：$1（用 -h 看帮助）"; exit 1 ;;
   esac
   shift
 done
 [ -z "$MODE" ] && { usage; exit 1; }
-case "$DROP_LAST" in ''|*[!0-9]*) echo "✗ --drop-last 的 N 必须是非负整数，当前：$DROP_LAST"; exit 1 ;; esac
+case "$DROP_LAST" in ''|*[!0-9]*) echo "✗ 删除页数必须是非负整数，当前：$DROP_LAST"; exit 1 ;; esac
+if [ "$MODE" != duplex ] && [ "$DROP_LAST" -gt 0 ]; then
+  echo "✗ 只有双面扫描支持删除末页：请用 scan 2 -s"; exit 1
+fi
+
+# 自动识别设备名（airscan 枚举序号可能随机器变化）；失败则回退默认名
+if [ -z "$DEVICE" ]; then
+  DEVICE="$(timeout 15 scanimage -L 2>/dev/null | sed -n "s/.*device \`\(airscan:[^']*TOSHIBA e-STUDIO2010AC\)'.*/\1/p" | head -n 1)"
+  [ -z "$DEVICE" ] && DEVICE="airscan:e0:TOSHIBA e-STUDIO2010AC"
+fi
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/scan.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 
 # ---------------------------- 1. 进纸器扫描 ----------------------------
 # 单面/双面 = 直接告诉扫描仪用哪个进纸来源（eSCL InputSource）
-SRC="ADF"; BATCH_COUNT=""
-case "$MODE" in
-  single)  SRC="ADF";        BATCH_COUNT="--batch-count=1" ;;
-  simplex) SRC="ADF" ;;
-  duplex)  SRC="ADF Duplex" ;;
-esac
+SRC="ADF"
+MODE_NAME="单面扫描件"
+if [ "$MODE" = duplex ]; then SRC="ADF Duplex"; MODE_NAME="双面扫描件"; fi
 
 echo "▶ 开始扫描（模式=$MODE  来源=$SRC  ${DPI}dpi  $COLOR_MODE）…"
 scanimage -d "$DEVICE" --source "$SRC" --resolution "$DPI" --mode "$COLOR_MODE" \
           -l 0 -t 0 -x "$SCAN_W_MM" -y "$SCAN_H_MM" \
-          --format=png --batch="$TMP/raw-%03d.png" $BATCH_COUNT >"$TMP/scan.log" 2>&1
+          --format=png --batch="$TMP/raw-%03d.png" >"$TMP/scan.log" 2>&1
 rc=$?
 pages=( "$TMP"/raw-*.png )
 n=${#pages[@]}
@@ -91,19 +128,19 @@ fi
 echo "  已采集 $n 页"
 
 # ------------------------ 2. 可选的「人工指定删末页」 ------------------------
-# 只按 --drop-last 参数显式丢弃末尾页；不做任何内容判断
+# 只按 -s / --drop-last 参数显式丢弃末尾页；不做任何内容判断
 if [ "$DROP_LAST" -gt 0 ]; then
   if [ "$DROP_LAST" -ge "$n" ]; then
-    echo "✗ --drop-last=$DROP_LAST 不小于扫描页数 $n，拒绝生成空 PDF"
+    echo "✗ 要删除的页数 $DROP_LAST 不小于扫描页数 $n，拒绝生成空 PDF"
     exit 4
   fi
-  echo "  ↳ 按 --drop-last=$DROP_LAST 丢弃最后 $DROP_LAST 页（原第 $((n-DROP_LAST+1))–$n 页），保留前 $((n-DROP_LAST)) 页"
+  echo "  ↳ 按 -s 删除最后 $DROP_LAST 页（原第 $((n-DROP_LAST+1))–$n 页），保留前 $((n-DROP_LAST)) 页"
   pages=( "${pages[@]:0:$((n-DROP_LAST))}" )
   n=$((n-DROP_LAST))
 fi
 
 # ------------------- 3. 逐页 旋正(A4竖版) + 转 JPEG -------------------
-# ADF 出图是横版：正面逆时针转 90° 摆正；双面模式的背面（偶数页）在此基础上再转 180°
+# ADF 出图是横版：正面/单面逆时针转 90° 摆正；双面模式的背面（偶数页）在此基础上再转 180°
 i=0
 jpgs=()
 for f in "${pages[@]}"; do
@@ -117,9 +154,14 @@ done
 
 # ------------------------------ 4. 合成 PDF ------------------------------
 mkdir -p "$OUT_DIR" || { echo "✗ 无法创建输出目录：$OUT_DIR"; exit 3; }
-ts=$(date +%Y%m%d_%H%M%S)
-OUT="$OUT_DIR/扫描_${ts}.pdf"
-[ -e "$OUT" ] && OUT="$OUT_DIR/扫描_${ts}_$$.pdf"
+ts=$(date +%Y.%m.%d_%H.%M.%S)
+base="${MODE_NAME}_共${n}页_${ts}"
+OUT="$OUT_DIR/${base}.pdf"
+k=2
+while [ -e "$OUT" ]; do
+  OUT="$OUT_DIR/${base}_${k}.pdf"
+  k=$((k+1))
+done
 
 python3 - "$OUT" "$DPI" "${jpgs[@]}" <<'PYEOF'
 import sys, subprocess
@@ -154,4 +196,6 @@ if [ $? -ne 0 ] || [ ! -s "$OUT" ]; then echo "✗ PDF 生成失败"; exit 5; fi
 
 sz=$(du -h "$OUT" | cut -f1)
 echo "✓ 已保存：$OUT （共 $n 页，$sz）"
-pdfinfo "$OUT" 2>/dev/null | grep -E '^Pages|^Page size' | sed 's/^/  /'
+if command -v pdfinfo >/dev/null 2>&1; then
+  pdfinfo "$OUT" 2>/dev/null | grep -E '^Pages|^Page size' | sed 's/^/  /'
+fi
